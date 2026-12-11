@@ -1,0 +1,37 @@
+# C++ build artifacts
+build/
+cmake-build-*/
+*.o
+*.out
+*.exe
+*.a
+*.so
+
+# Local application data
+data/tasks.json
+
+# AWS deployment artifacts
+.aws-sam/
+samconfig.toml
+
+# Credentials and secrets
+.env
+.env.*
+.aws/
+*.pem
+*.key
+credentials
+
+# Temporary files
+*.zip
+*.log
+*.tmp
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
