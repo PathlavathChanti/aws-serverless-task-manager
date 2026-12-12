@@ -1,0 +1,40 @@
+name: AWS OIDC Authentication
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  verify-aws:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Authenticate with AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::682033505005:role/TaskManagerGitHubDeploymentRole
+          aws-region: ap-south-1
+          role-duration-seconds: 900
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Verify Lambda access
+        run: |
+          for function in TaskAPIFunction EventProcessorFunction
+          do
+            aws lambda get-function-configuration \
+              --function-name "$function" \
+              --query '{Name:FunctionName,Runtime:Runtime,State:State}'
+          done
+
+      - name: Authentication summary
+        run: |
+          echo "## AWS OIDC Authentication Successful" >> "$GITHUB_STEP_SUMMARY"
+          echo "Temporary credentials verified." >> "$GITHUB_STEP_SUMMARY"
+          echo "No AWS resources modified." >> "$GITHUB_STEP_SUMMARY"
