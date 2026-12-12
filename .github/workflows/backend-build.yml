@@ -1,0 +1,164 @@
+name: C++ Lambda Backend Build
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - 'docker/**'
+      - 'scripts/ci/**'
+      - '.github/workflows/backend-build.yml'
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - 'docker/**'
+      - 'scripts/ci/**'
+      - '.github/workflows/backend-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-backend:
+    name: Build C++ Lambda Functions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    env:
+      BUILD_JOBS: "2"
+      BUILDER_IMAGE: aws-task-manager-builder:ci
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check available resources
+        run: |
+          free -h
+          nproc
+          df -h
+          docker --version
+
+      - name: Build Amazon Linux Docker image
+        run: |
+          docker build \
+            --platform linux/amd64 \
+            --tag "$BUILDER_IMAGE" \
+            --file docker/Dockerfile.builder \
+            .
+
+      - name: Identify builder image
+        id: builder
+        run: |
+          IMAGE_ID=$(docker image inspect \
+            --format '{{.Id}}' "$BUILDER_IMAGE")
+
+          echo "id=$IMAGE_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare build directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/aws-install"
+          mkdir -p "$RUNNER_TEMP/aws-build"
+          mkdir -p "$RUNNER_TEMP/aws-dependencies"
+
+      - name: Restore compiled AWS dependencies
+        id: dependency-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/aws-install
+          key: aws-cpp-al2023-${{ runner.arch }}-${{ steps.builder.outputs.id }}-${{ hashFiles('docker/dependencies.env', 'docker/Dockerfile.builder', 'scripts/ci/build-dependencies.sh') }}
+
+      - name: Compile AWS dependencies
+        if: steps.dependency-cache.outputs.cache-hit != 'true'
+        run: |
+          docker run --rm \
+            --platform linux/amd64 \
+            -e BUILD_JOBS="$BUILD_JOBS" \
+            -v "$GITHUB_WORKSPACE:/workspace:ro" \
+            -v "$RUNNER_TEMP/aws-install:/opt/aws" \
+            -v "$RUNNER_TEMP/aws-build:/build" \
+            -v "$RUNNER_TEMP/aws-dependencies:/dependencies" \
+            "$BUILDER_IMAGE" \
+            bash /workspace/scripts/ci/build-dependencies.sh
+
+      - name: Normalize dependency permissions
+        if: always()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" \
+            "$RUNNER_TEMP/aws-install"
+
+      - name: Verify installed dependencies
+        run: |
+          test -f "$RUNNER_TEMP/aws-install/include/nlohmann/json.hpp"
+
+          du -sh "$RUNNER_TEMP/aws-install"
+
+      - name: Compile and package backend
+        run: |
+          docker run --rm \
+            --platform linux/amd64 \
+            -e BUILD_JOBS="$BUILD_JOBS" \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$RUNNER_TEMP/aws-install:/opt/aws:ro" \
+            -v "$RUNNER_TEMP/aws-build:/build" \
+            "$BUILDER_IMAGE" \
+            bash /workspace/scripts/ci/build-application.sh
+
+      - name: Normalize artifact permissions
+        if: always()
+        run: |
+          if [ -d dist ]; then
+            sudo chown -R "$(id -u):$(id -g)" dist
+          fi
+
+      - name: Verify Lambda artifacts
+        run: |
+          cd dist
+
+          sha256sum -c SHA256SUMS.txt
+
+          unzip -tq task-api.zip
+          unzip -tq event-processor.zip
+
+          ls -lh
+
+      - name: Upload Lambda deployment packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: lambda-backend-${{ github.sha }}
+          path: |
+            dist/task-api.zip
+            dist/event-processor.zip
+            dist/SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Generate build summary
+        run: |
+          echo "## C++ Lambda Build Successful" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          echo "- Runtime: Amazon Linux 2023" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          echo "- Architecture: x86_64" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          echo "- Language: C++17" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          echo "- Lambda functions: 2" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          echo "- Dependency cache hit: ${{ steps.dependency-cache.outputs.cache-hit }}" \
+            >> "$GITHUB_STEP_SUMMARY"
