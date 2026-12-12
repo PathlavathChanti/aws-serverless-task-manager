@@ -10,6 +10,8 @@ find_package(AWSSDK REQUIRED COMPONENTS
     eventbridge
 )
 
+find_package(aws-lambda-runtime REQUIRED)
+
 find_library(UUID_LIBRARY NAMES uuid REQUIRED)
 
 add_library(dynamodb_service STATIC
@@ -39,6 +41,31 @@ foreach(target dynamodb_service event_service)
     )
 
 endforeach()
+
+add_library(task_service STATIC
+    task-api/src/task_service.cpp
+)
+
+target_link_libraries(task_service PUBLIC
+    dynamodb_service
+    event_service
+)
+
+add_executable(task-api
+    task-api/src/main.cpp
+)
+
+target_link_libraries(task-api PRIVATE
+    task_service
+    AWS::aws-lambda-runtime
+)
+
+target_compile_options(task-api PRIVATE
+    -Wall
+    -Wextra
+)
+
+aws_lambda_package_target(task-api)
 
 add_executable(test_dynamodb
     tests/test_dynamodb.cpp

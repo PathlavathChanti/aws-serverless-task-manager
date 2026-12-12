@@ -35,3 +35,6 @@ credentials
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Lambda deployment packages
+/dist/
