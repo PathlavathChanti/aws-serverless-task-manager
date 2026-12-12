@@ -1,0 +1,94 @@
+name: AWS Serverless Task Manager CI
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  environment-check:
+    name: Verify Build Environment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Display environment
+        run: |
+          echo "AWS Serverless Task Manager"
+          echo "GitHub Actions CI"
+          uname -a
+          gcc --version
+          g++ --version
+          cmake --version
+          docker --version
+          python3 --version
+
+      - name: Verify project structure
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for directory in \
+            backend \
+            backend/common \
+            backend/task-api \
+            backend/event-processor \
+            infrastructure \
+            infrastructure/templates \
+            infrastructure/tests \
+            docker \
+            scripts
+          do
+            test -d "$directory"
+            echo "[PASS] $directory"
+          done
+
+      - name: Verify required files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for file in \
+            backend/CMakeLists.txt \
+            docker/Dockerfile.builder \
+            infrastructure/templates/template.yaml \
+            infrastructure/templates/existing-resources.yaml \
+            infrastructure/imports/dynamodb-import.json \
+            infrastructure/scripts/test-all.sh \
+            infrastructure/tests/test_artifacts.py
+          do
+            test -f "$file"
+            echo "[PASS] $file"
+          done
+
+      - name: Verify Docker availability
+        run: docker info
+
+      - name: Verify Git configuration
+        run: |
+          git log -1 --oneline
+          git status --short
+
+      - name: CI summary
+        run: |
+          echo "## Environment verification passed" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Repository structure and build tools verified." \
+            >> "$GITHUB_STEP_SUMMARY"
