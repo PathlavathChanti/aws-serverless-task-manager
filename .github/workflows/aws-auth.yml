@@ -10,6 +10,7 @@ permissions:
 jobs:
   verify-aws:
     runs-on: ubuntu-24.04
+    environment: production
     timeout-minutes: 5
     if: github.ref == 'refs/heads/main'
 
