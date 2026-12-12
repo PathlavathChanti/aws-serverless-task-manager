@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: >
+  Reference configuration for the existing AWS
+  Serverless Task Management System.
+  Existing application resources are not created
+  or modified by this template.
+
+Parameters:
+
+  ExistingTableName:
+    Type: String
+    Default: Tasks
+
+  ExistingAuditBucket:
+    Type: String
+    Default: chanti-task-manager-audit-logs
+
+  ExistingEventBus:
+    Type: String
+    Default: task-manager-event-bus
+
+  ExistingTaskApiFunction:
+    Type: String
+    Default: TaskAPIFunction
+
+  ExistingEventProcessorFunction:
+    Type: String
+    Default: EventProcessorFunction
+
+  ExistingRestApiId:
+    Type: String
+    Default: 6sgu8l79tf
+
+  ExistingStage:
+    Type: String
+    Default: dev
+
+  ExistingTaskApiRole:
+    Type: String
+    Default: TaskAPIExecutionRole
+
+  ExistingEventProcessorRole:
+    Type: String
+    Default: EventProcessorExecutionRole
+
+Resources:
+
+  InfrastructureReference:
+    Type: AWS::CloudFormation::WaitConditionHandle
+
+Outputs:
+
+  DynamoDBTableName:
+    Value: !Ref ExistingTableName
+
+  DynamoDBTableArn:
+    Value: !Sub >-
+      arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingTableName}
+
+  AuditBucketName:
+    Value: !Ref ExistingAuditBucket
+
+  AuditBucketArn:
+    Value: !Sub arn:${AWS::Partition}:s3:::${ExistingAuditBucket}
+
+  EventBusName:
+    Value: !Ref ExistingEventBus
+
+  EventBusArn:
+    Value: !Sub >-
+      arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/${ExistingEventBus}
+
+  TaskApiFunctionArn:
+    Value: !Sub >-
+      arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ExistingTaskApiFunction}
+
+  EventProcessorFunctionArn:
+    Value: !Sub >-
+      arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ExistingEventProcessorFunction}
+
+  TaskApiRoleArn:
+    Value: !Sub >-
+      arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ExistingTaskApiRole}
+
+  EventProcessorRoleArn:
+    Value: !Sub >-
+      arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ExistingEventProcessorRole}
+
+  ApiEndpoint:
+    Value: !Sub >-
+      https://${ExistingRestApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${ExistingStage}

@@ -1,0 +1,788 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Transform: AWS::Serverless-2016-10-31
+
+Description: >
+  Event-Driven Serverless Task Management System
+  using C++17, AWS Lambda, API Gateway, DynamoDB,
+  EventBridge, S3 and CloudWatch.
+
+Parameters:
+
+  ProjectName:
+    Type: String
+    Default: task-manager
+    AllowedPattern: '[a-z][a-z0-9-]{2,23}'
+
+  Environment:
+    Type: String
+    Default: sandbox
+    AllowedValues:
+      - sandbox
+      - dev
+      - test
+      - prod
+
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues:
+      - 7
+      - 14
+      - 30
+      - 60
+      - 90
+
+  AlarmEmail:
+    Type: String
+    Default: ''
+
+Conditions:
+
+  HasAlarmEmail: !Not
+    - !Equals
+      - !Ref AlarmEmail
+      - ''
+
+Globals:
+
+  Function:
+    Runtime: provided.al2023
+    Handler: bootstrap
+    Timeout: 30
+    MemorySize: 256
+
+    Architectures:
+      - x86_64
+
+    EphemeralStorage:
+      Size: 512
+
+    Tracing: PassThrough
+
+    Tags:
+      Project: !Ref ProjectName
+      Environment: !Ref Environment
+      ManagedBy: CloudFormation
+
+Resources:
+
+  # =====================================
+  # 1. DYNAMODB TABLE
+  # =====================================
+
+  TasksTable:
+    Type: AWS::DynamoDB::Table
+
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+
+    Properties:
+
+      TableName: !Sub '${ProjectName}-${Environment}-tasks'
+
+      BillingMode: PAY_PER_REQUEST
+
+      AttributeDefinitions:
+        - AttributeName: taskId
+          AttributeType: S
+
+      KeySchema:
+        - AttributeName: taskId
+          KeyType: HASH
+
+      SSESpecification:
+        SSEEnabled: true
+
+      DeletionProtectionEnabled: true
+
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+
+        - Key: Environment
+          Value: !Ref Environment
+
+  # =====================================
+  # 2. S3 AUDIT BUCKET
+  # =====================================
+
+  AuditBucket:
+    Type: AWS::S3::Bucket
+
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+
+    Properties:
+
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+
+        - Key: Environment
+          Value: !Ref Environment
+
+  AuditBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+
+    Properties:
+
+      Bucket: !Ref AuditBucket
+
+      PolicyDocument:
+        Version: '2012-10-17'
+
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+
+            Resource:
+              - !GetAtt AuditBucket.Arn
+              - !Sub '${AuditBucket.Arn}/*'
+
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  # =====================================
+  # 3. EVENTBRIDGE EVENT BUS
+  # =====================================
+
+  TaskEventBus:
+    Type: AWS::Events::EventBus
+
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-event-bus'
+
+  # =====================================
+  # 4. CLOUDWATCH LOG GROUPS
+  # =====================================
+
+  TaskApiLogGroup:
+    Type: AWS::Logs::LogGroup
+
+    Properties:
+
+      LogGroupName: !Sub >-
+        /aws/lambda/${ProjectName}-${Environment}-task-api
+
+      RetentionInDays: !Ref LogRetentionDays
+
+  EventProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+
+    Properties:
+
+      LogGroupName: !Sub >-
+        /aws/lambda/${ProjectName}-${Environment}-event-processor
+
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiGatewayLogGroup:
+    Type: AWS::Logs::LogGroup
+
+    Properties:
+
+      LogGroupName: !Sub >-
+        /aws/apigateway/${ProjectName}-${Environment}
+
+      RetentionInDays: !Ref LogRetentionDays
+
+  # =====================================
+  # 5. TASK API IAM EXECUTION ROLE
+  # =====================================
+
+  TaskApiExecutionRole:
+    Type: AWS::IAM::Role
+
+    Properties:
+
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+
+        Statement:
+          - Effect: Allow
+
+            Principal:
+              Service: lambda.amazonaws.com
+
+            Action: sts:AssumeRole
+
+      Policies:
+
+        - PolicyName: TaskApiAccess
+
+          PolicyDocument:
+            Version: '2012-10-17'
+
+            Statement:
+
+              - Sid: DynamoDBTaskOperations
+                Effect: Allow
+
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:Scan
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+
+                Resource: !GetAtt TasksTable.Arn
+
+              - Sid: PublishTaskEvents
+                Effect: Allow
+
+                Action:
+                  - events:PutEvents
+
+                Resource: !GetAtt TaskEventBus.Arn
+
+              - Sid: WriteApplicationLogs
+                Effect: Allow
+
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+
+                Resource: !GetAtt TaskApiLogGroup.Arn
+
+  # =====================================
+  # 6. EVENT PROCESSOR IAM ROLE
+  # =====================================
+
+  EventProcessorExecutionRole:
+    Type: AWS::IAM::Role
+
+    Properties:
+
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+
+        Statement:
+          - Effect: Allow
+
+            Principal:
+              Service: lambda.amazonaws.com
+
+            Action: sts:AssumeRole
+
+      Policies:
+
+        - PolicyName: EventProcessorAccess
+
+          PolicyDocument:
+            Version: '2012-10-17'
+
+            Statement:
+
+              - Sid: StoreAuditRecords
+                Effect: Allow
+
+                Action:
+                  - s3:PutObject
+
+                Resource: !Sub '${AuditBucket.Arn}/audit-logs/*'
+
+              - Sid: WriteApplicationLogs
+                Effect: Allow
+
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+
+                Resource: !GetAtt EventProcessorLogGroup.Arn
+
+  # =====================================
+  # 7. API GATEWAY REST API
+  # =====================================
+
+  TaskManagerApi:
+    Type: AWS::Serverless::Api
+
+    Properties:
+
+      Name: !Sub '${ProjectName}-${Environment}-api'
+
+      StageName: !Ref Environment
+
+      EndpointConfiguration:
+        Type: REGIONAL
+
+      Auth:
+        DefaultAuthorizer: AWS_IAM
+
+      AccessLogSetting:
+
+        DestinationArn: !GetAtt ApiGatewayLogGroup.Arn
+
+        Format: >-
+          {"requestId":"$context.requestId","httpMethod":"$context.httpMethod","resourcePath":"$context.resourcePath","status":"$context.status","responseLatency":"$context.responseLatency"}
+
+      MethodSettings:
+
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
+          MetricsEnabled: false
+          DataTraceEnabled: false
+          LoggingLevel: 'OFF'
+
+  # =====================================
+  # 8. TASK API LAMBDA
+  # =====================================
+
+  TaskApiFunction:
+    Type: AWS::Serverless::Function
+
+    Properties:
+
+      FunctionName: !Sub '${ProjectName}-${Environment}-task-api'
+
+      Description: C++17 Task Management REST API
+
+      CodeUri: ../../dist/task-api.zip
+
+      Role: !GetAtt TaskApiExecutionRole.Arn
+
+      Environment:
+        Variables:
+          TASKS_TABLE: !Ref TasksTable
+          EVENT_BUS_NAME: !Ref TaskEventBus
+
+      Events:
+
+        HealthCheck:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskManagerApi
+            Path: /health
+            Method: GET
+
+        CreateTask:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskManagerApi
+            Path: /tasks
+            Method: POST
+
+        ListTasks:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskManagerApi
+            Path: /tasks
+            Method: GET
+
+        GetTask:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskManagerApi
+            Path: /tasks/{taskId}
+            Method: GET
+
+        UpdateTask:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskManagerApi
+            Path: /tasks/{taskId}
+            Method: PUT
+
+        DeleteTask:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskManagerApi
+            Path: /tasks/{taskId}
+            Method: DELETE
+
+  # =====================================
+  # 9. EVENT PROCESSOR LAMBDA
+  # =====================================
+
+  EventProcessorFunction:
+    Type: AWS::Serverless::Function
+
+    Properties:
+
+      FunctionName: !Sub '${ProjectName}-${Environment}-event-processor'
+
+      Description: C++17 EventBridge audit processor
+
+      CodeUri: ../../dist/event-processor.zip
+
+      Role: !GetAtt EventProcessorExecutionRole.Arn
+
+      Environment:
+        Variables:
+          AUDIT_BUCKET: !Ref AuditBucket
+          AUDIT_PREFIX: audit-logs/
+
+  # =====================================
+  # 10. EVENTBRIDGE AUDIT RULE
+  # =====================================
+
+  TaskAuditRule:
+    Type: AWS::Events::Rule
+
+    Properties:
+
+      Name: !Sub '${ProjectName}-${Environment}-audit-rule'
+
+      EventBusName: !Ref TaskEventBus
+
+      State: ENABLED
+
+      EventPattern:
+
+        source:
+          - task.manager
+
+        detail-type:
+          - TaskCreated
+          - TaskUpdated
+          - TaskCompleted
+          - TaskDeleted
+
+      Targets:
+
+        - Id: EventProcessorTarget
+
+          Arn: !GetAtt EventProcessorFunction.Arn
+
+          RetryPolicy:
+            MaximumEventAgeInSeconds: 86400
+            MaximumRetryAttempts: 185
+
+  EventBridgeInvokePermission:
+    Type: AWS::Lambda::Permission
+
+    Properties:
+
+      FunctionName: !Ref EventProcessorFunction
+
+      Action: lambda:InvokeFunction
+
+      Principal: events.amazonaws.com
+
+      SourceArn: !GetAtt TaskAuditRule.Arn
+
+  # =====================================
+  # 11. SNS ALERT TOPIC
+  # =====================================
+
+  MonitoringTopic:
+    Type: AWS::SNS::Topic
+
+    Properties:
+
+      TopicName: !Sub '${ProjectName}-${Environment}-alerts'
+
+  MonitoringEmailSubscription:
+    Type: AWS::SNS::Subscription
+
+    Condition: HasAlarmEmail
+
+    Properties:
+
+      TopicArn: !Ref MonitoringTopic
+
+      Protocol: email
+
+      Endpoint: !Ref AlarmEmail
+
+  # =====================================
+  # 12. CLOUDWATCH ALARMS
+  # =====================================
+
+  TaskApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+
+    Properties:
+
+      AlarmName: !Sub '${ProjectName}-${Environment}-api-errors'
+
+      Namespace: AWS/Lambda
+
+      MetricName: Errors
+
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref TaskApiFunction
+
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+      TreatMissingData: notBreaching
+
+      AlarmActions:
+        - !Ref MonitoringTopic
+
+  ProcessorErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+
+    Properties:
+
+      AlarmName: !Sub '${ProjectName}-${Environment}-processor-errors'
+
+      Namespace: AWS/Lambda
+
+      MetricName: Errors
+
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref EventProcessorFunction
+
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+      TreatMissingData: notBreaching
+
+      AlarmActions:
+        - !Ref MonitoringTopic
+
+  HighDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+
+    Properties:
+
+      AlarmName: !Sub '${ProjectName}-${Environment}-high-duration'
+
+      Namespace: AWS/Lambda
+
+      MetricName: Duration
+
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref TaskApiFunction
+
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5000
+
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+      TreatMissingData: notBreaching
+
+      AlarmActions:
+        - !Ref MonitoringTopic
+
+  ThrottlingAlarm:
+    Type: AWS::CloudWatch::Alarm
+
+    Properties:
+
+      AlarmName: !Sub '${ProjectName}-${Environment}-throttling'
+
+      Namespace: AWS/Lambda
+
+      MetricName: Throttles
+
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref TaskApiFunction
+
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+      TreatMissingData: notBreaching
+
+      AlarmActions:
+        - !Ref MonitoringTopic
+
+  ApiGateway5XXAlarm:
+    Type: AWS::CloudWatch::Alarm
+
+    Properties:
+
+      AlarmName: !Sub '${ProjectName}-${Environment}-api-5xx'
+
+      Namespace: AWS/ApiGateway
+
+      MetricName: 5XXError
+
+      Dimensions:
+
+        - Name: ApiName
+          Value: !Sub '${ProjectName}-${Environment}-api'
+
+        - Name: Stage
+          Value: !Ref Environment
+
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+      TreatMissingData: notBreaching
+
+      AlarmActions:
+        - !Ref MonitoringTopic
+
+  # =====================================
+  # 13. CLOUDWATCH DASHBOARD
+  # =====================================
+
+  MonitoringDashboard:
+    Type: AWS::CloudWatch::Dashboard
+
+    Properties:
+
+      DashboardName: !Sub '${ProjectName}-${Environment}-monitoring'
+
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Lambda Invocations",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${TaskApiFunction}"],
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${EventProcessorFunction}"]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Lambda Errors",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/Lambda", "Errors", "FunctionName", "${TaskApiFunction}"],
+                  ["AWS/Lambda", "Errors", "FunctionName", "${EventProcessorFunction}"]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 6,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "API Lambda Duration",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Average",
+                "metrics": [
+                  ["AWS/Lambda", "Duration", "FunctionName", "${TaskApiFunction}"]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 6,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "DynamoDB Capacity",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", "${TasksTable}"],
+                  ["AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName", "${TasksTable}"]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 12,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "API Gateway Requests",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/ApiGateway", "Count", "ApiName", "${ProjectName}-${Environment}-api", "Stage", "${Environment}"],
+                  ["AWS/ApiGateway", "4XXError", "ApiName", "${ProjectName}-${Environment}-api", "Stage", "${Environment}"],
+                  ["AWS/ApiGateway", "5XXError", "ApiName", "${ProjectName}-${Environment}-api", "Stage", "${Environment}"]
+                ]
+              }
+            }
+          ]
+        }
+
+# =====================================
+# 14. CLOUDFORMATION OUTPUTS
+# =====================================
+
+Outputs:
+
+  ApiEndpoint:
+    Description: Authenticated REST API endpoint
+    Value: !Sub 'https://${TaskManagerApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${Environment}'
+
+  DynamoDBTableName:
+    Description: Task storage table
+    Value: !Ref TasksTable
+
+  DynamoDBTableArn:
+    Value: !GetAtt TasksTable.Arn
+
+  AuditBucketName:
+    Description: S3 audit log bucket
+    Value: !Ref AuditBucket
+
+  EventBusName:
+    Value: !Ref TaskEventBus
+
+  TaskApiFunctionName:
+    Value: !Ref TaskApiFunction
+
+  EventProcessorFunctionName:
+    Value: !Ref EventProcessorFunction
+
+  MonitoringTopicArn:
+    Value: !Ref MonitoringTopic
+
+  DashboardName:
+    Value: !Ref MonitoringDashboard
