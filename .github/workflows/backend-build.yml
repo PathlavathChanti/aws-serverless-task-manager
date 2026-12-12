@@ -164,6 +164,9 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      - name: Generate release manifest
+        run: python scripts/ci/generate-manifest.py
+
       - name: Upload Lambda deployment packages
         uses: actions/upload-artifact@v4
         with:
@@ -172,6 +175,7 @@ jobs:
             dist/task-api.zip
             dist/event-processor.zip
             dist/SHA256SUMS.txt
+            dist/release-manifest.json
           retention-days: 7
           if-no-files-found: error
 
