@@ -38,3 +38,15 @@ desktop.ini
 
 # Lambda deployment packages
 /dist/
+
+# Python testing environment
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Python testing environment
+__pycache__/
+*.pyc
+venv/
+.venv/
