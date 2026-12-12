@@ -1,0 +1,49 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Transform: AWS::Serverless-2016-10-31
+
+Description: >
+  Learning template for the AWS Serverless
+  Task Management System.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - test
+      - prod
+
+Resources:
+  LearningTaskTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+
+      AttributeDefinitions:
+        - AttributeName: taskId
+          AttributeType: S
+
+      KeySchema:
+        - AttributeName: taskId
+          KeyType: HASH
+
+      SSESpecification:
+        SSEEnabled: true
+
+      Tags:
+        - Key: Project
+          Value: AWS-Serverless-Task-Manager
+
+        - Key: Environment
+          Value: !Ref Environment
+
+Outputs:
+  TableName:
+    Description: DynamoDB table name
+    Value: !Ref LearningTaskTable
+
+  TableArn:
+    Description: DynamoDB table ARN
+    Value: !GetAtt LearningTaskTable.Arn
