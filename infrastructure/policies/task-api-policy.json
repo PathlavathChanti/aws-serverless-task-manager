@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TaskDatabaseOperations",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem",
+        "dynamodb:GetItem",
+        "dynamodb:Scan",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem"
+      ],
+      "Resource": "${TASKS_TABLE_ARN}"
+    },
+    {
+      "Sid": "PublishTaskEvents",
+      "Effect": "Allow",
+      "Action": "events:PutEvents",
+      "Resource": "${EVENT_BUS_ARN}"
+    }
+  ]
+}
