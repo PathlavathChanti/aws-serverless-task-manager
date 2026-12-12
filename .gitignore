@@ -56,3 +56,5 @@ venv/
 /release/
 
 .pytest_cache/
+
+/test-reports/
