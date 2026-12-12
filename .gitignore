@@ -54,3 +54,5 @@ venv/
 /infrastructure/inventory/
 
 /release/
+
+.pytest_cache/
