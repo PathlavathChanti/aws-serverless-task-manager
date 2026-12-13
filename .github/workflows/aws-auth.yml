@@ -1,41 +1,22 @@
-name: AWS OIDC Authentication
-
-on:
-  workflow_dispatch:
-
-permissions:
-  id-token: write
-  contents: read
-
-jobs:
-  verify-aws:
-    runs-on: ubuntu-24.04
-    environment: production
-    timeout-minutes: 5
-    if: github.ref == 'refs/heads/main'
-
-    steps:
-      - name: Authenticate with AWS
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::682033505005:role/TaskManagerGitHubDeploymentRole
-          aws-region: ap-south-1
-          role-duration-seconds: 900
-
-      - name: Verify AWS identity
-        run: aws sts get-caller-identity
-
-      - name: Verify Lambda access
+      - name: Inspect OIDC claims
+        shell: bash
         run: |
-          for function in TaskAPIFunction EventProcessorFunction
-          do
-            aws lambda get-function-configuration \
-              --function-name "$function" \
-              --query '{Name:FunctionName,Runtime:Runtime,State:State}'
-          done
+          set -euo pipefail
 
-      - name: Authentication summary
-        run: |
-          echo "## AWS OIDC Authentication Successful" >> "$GITHUB_STEP_SUMMARY"
-          echo "Temporary credentials verified." >> "$GITHUB_STEP_SUMMARY"
-          echo "No AWS resources modified." >> "$GITHUB_STEP_SUMMARY"
+          TOKEN=$(curl -fsSL \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
+            | jq -r '.value')
+
+          echo "::add-mask::$TOKEN"
+
+          printf '%s' "$TOKEN" | python3 -c '
+          import sys, json, base64
+          payload = sys.stdin.read().split(".")[1]
+          payload += "=" * (-len(payload) % 4)
+          claims = json.loads(base64.urlsafe_b64decode(payload))
+          for key in ["iss", "aud", "sub", "repository", "ref", "environment"]:
+              print(f"{key}: {claims.get(key)}")
+          '
+
+          unset TOKEN
