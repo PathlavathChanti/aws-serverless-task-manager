@@ -722,6 +722,14 @@ Lovely Professional University
 
 GitHub: https://github.com/PathlavathChanti
 
+## Technical Project Report
+
+The complete technical report covers system architecture,
+implementation, API design, security, testing, DevOps,
+cost optimization and future enhancements.
+
+[View Technical Project Report](docs/TaskFlow_Project_Report.pdf)
+
 
 
 \## Project Purpose
