@@ -12,7 +12,10 @@ inline nlohmann::json make(
     return {
         {"statusCode", statusCode},
         {"headers", {
-            {"Content-Type", "application/json"}
+            {"Content-Type", "application/json"},
+            {"Access-Control-Allow-Origin", "http://localhost:5173"},
+            {"Access-Control-Allow-Headers", "Content-Type,Authorization,X-Amz-Date,X-Amz-Security-Token,X-Amz-Content-Sha256"},
+            {"Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS"}
         }},
         {"isBase64Encoded", false},
         {"body", body.dump()}
