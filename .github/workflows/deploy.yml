@@ -1,0 +1,141 @@
+
+name: Deploy AWS Lambda Backend
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful backend build run ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+concurrency:
+  group: production-lambda-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 20
+
+    steps:
+      - name: Verify source build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > build.json
+
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .conclusion == "success" and
+            .head_branch == "main" and
+            .head_repository.full_name == $repo and
+            .path == ".github/workflows/backend-build.yml" and
+            (.event == "push" or .event == "workflow_dispatch")
+          ' build.json
+
+          echo "sha=$(jq -r .head_sha build.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Download verified artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: lambda-backend-${{ steps.build.outputs.sha }}
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+          path: dist
+
+      - name: Verify deployment packages
+        env:
+          EXPECTED_SHA: ${{ steps.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+          jq -e --arg sha "$EXPECTED_SHA" \
+            '.commit == $sha' release-manifest.json
+          unzip -t task-api.zip
+          unzip -t event-processor.zip
+
+      - name: Authenticate with AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::682033505005:role/TaskManagerGitHubDeploymentRole
+          aws-region: ap-south-1
+          role-duration-seconds: 1200
+
+      - name: Backup existing Lambda packages
+        run: |
+          set -euo pipefail
+          mkdir -p rollback
+
+          for fn in TaskAPIFunction EventProcessorFunction
+          do
+            url=$(aws lambda get-function \
+              --function-name "$fn" \
+              --query Code.Location \
+              --output text)
+
+            curl -fsSL "$url" -o "rollback/$fn.zip"
+            unzip -tq "rollback/$fn.zip"
+          done
+
+      - name: Deploy with rollback protection
+        run: |
+          set -Eeuo pipefail
+          attempted=()
+
+          rollback() {
+            rc=$?
+            trap - ERR
+            set +e
+
+            echo "Deployment failed. Restoring previous code."
+
+            for fn in "${attempted[@]}"
+            do
+              aws lambda wait function-updated-v2 \
+                --function-name "$fn"
+
+              aws lambda update-function-code \
+                --function-name "$fn" \
+                --zip-file "fileb://rollback/$fn.zip"
+
+              aws lambda wait function-updated-v2 \
+                --function-name "$fn"
+            done
+
+            exit "$rc"
+          }
+
+          trap rollback ERR
+
+          deploy() {
+            local fn="$1"
+            local package="$2"
+
+            attempted+=("$fn")
+
+            aws lambda update-function-code \
+              --function-name "$fn" \
+              --zip-file "fileb://dist/$package"
+
+            aws lambda wait function-updated-v2 \
+              --function-name "$fn"
+          }
+
+          deploy EventProcessorFunction event-processor.zip
+          deploy TaskAPIFunction task-api.zip
+
+          trap - ERR
+          echo "Lambda deployment completed successfully."
