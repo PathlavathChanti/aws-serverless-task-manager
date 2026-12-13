@@ -1,5 +1,4 @@
 #pragma once
-
 #include <string>
 #include <nlohmann/json.hpp>
 
@@ -13,8 +12,8 @@ inline nlohmann::json make(
         {"statusCode", statusCode},
         {"headers", {
             {"Content-Type", "application/json"},
-            {"Access-Control-Allow-Origin", "http://localhost:5173"},
-            {"Access-Control-Allow-Headers", "Content-Type,Authorization,X-Amz-Date,X-Amz-Security-Token,X-Amz-Content-Sha256"},
+            {"Access-Control-Allow-Origin", "https://aws-serverless-task-manager.vercel.app"},
+            {"Access-Control-Allow-Headers", "Content-Type,Authorization,X-Amz-Date,X-Amz-Security-Token,X-Amz-Content-Sha256,X-Api-Key"},
             {"Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS"}
         }},
         {"isBase64Encoded", false},
