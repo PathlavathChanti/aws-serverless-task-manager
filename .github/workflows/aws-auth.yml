@@ -1,3 +1,21 @@
+
+name: AWS OIDC Authentication
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  verify-aws:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 5
+
+    steps:
       - name: Inspect OIDC claims
         shell: bash
         run: |
@@ -6,7 +24,7 @@
           TOKEN=$(curl -fsSL \
             -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
-            | jq -r '.value')
+            | jq -er '.value')
 
           echo "::add-mask::$TOKEN"
 
@@ -20,3 +38,23 @@
           '
 
           unset TOKEN
+
+      - name: Authenticate with AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::682033505005:role/TaskManagerGitHubDeploymentRole
+          aws-region: ap-south-1
+          role-duration-seconds: 900
+          retry-max-attempts: 2
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Verify Lambda permissions
+        run: |
+          for fn in TaskAPIFunction EventProcessorFunction
+          do
+            aws lambda get-function-configuration \
+              --function-name "$fn" \
+              --query '{Name:FunctionName,State:State,Runtime:Runtime}'
+          done
