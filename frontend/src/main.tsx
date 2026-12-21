@@ -1,7 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AuthProvider, useAuth } from 'react-oidc-context'
-import { authConfig } from './auth'
+import { authConfig, logoutUrl } from './auth'
+import AuthScreen from './AuthScreen'
 import { configureAWS, clearAWS } from './services/aws'
 import { useEffect, useState } from 'react'
 import App from './App'
@@ -26,11 +27,7 @@ function SecureApp() {
   async function logout() {
     clearAWS()
     await auth.removeUser()
-    const domain = import.meta.env.VITE_COGNITO_DOMAIN
-    const client = import.meta.env.VITE_USER_POOL_CLIENT_ID
-    window.location.assign(
-      `${domain}/logout?client_id=${client}&logout_uri=${encodeURIComponent(window.location.origin + '/')}`
-    )
+    window.location.assign(logoutUrl())
   }
 
   if (auth.isLoading) {
@@ -38,22 +35,7 @@ function SecureApp() {
   }
 
   if (!auth.isAuthenticated) {
-    return (
-      <div className="app dark">
-        <main style={{maxWidth: 480, paddingTop: '18vh'}}>
-          <section className="panel">
-            <div className="eyebrow">AWS SERVERLESS WORKSPACE</div>
-            <h1>TaskFlow</h1>
-            <p>Securely manage your tasks in the cloud.</p>
-            {auth.error && <p>Authentication failed. Please try again.</p>}
-            <button className="primary"
-              onClick={() => auth.signinRedirect().catch(error => { console.error(error); alert(error.message); })}>
-              Sign in securely
-            </button>
-          </section>
-        </main>
-      </div>
-    )
+    return <AuthScreen />
   }
 
   if (!token || configuredToken !== token) {
@@ -75,7 +57,7 @@ function SecureApp() {
           Sign out
         </button>
       </div>
-      <App />
+      <App key={auth.user?.profile.sub} />
     </>
   )
 }

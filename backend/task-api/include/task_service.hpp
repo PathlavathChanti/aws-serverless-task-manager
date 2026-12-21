@@ -14,22 +14,22 @@ public:
     );
 
     nlohmann::json createTask(
-        const nlohmann::json& input
+        const nlohmann::json& input, const std::string& ownerId
     );
 
     nlohmann::json getTask(
-        const std::string& taskId
+        const std::string& taskId, const std::string& ownerId
     );
 
-    nlohmann::json listTasks();
+    nlohmann::json listTasks(const std::string& ownerId, const std::string& cursor = "");
 
     nlohmann::json updateTask(
         const std::string& taskId,
-        const nlohmann::json& input
+        const nlohmann::json& input, const std::string& ownerId
     );
 
     nlohmann::json deleteTask(
-        const std::string& taskId
+        const std::string& taskId, const std::string& ownerId
     );
 
 private:

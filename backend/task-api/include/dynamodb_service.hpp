@@ -15,19 +15,19 @@ public:
     bool createTask(const nlohmann::json& task);
 
     std::optional<nlohmann::json> getTask(
-        const std::string& taskId
+        const std::string& taskId, const std::string& ownerId
     );
 
-    nlohmann::json listTasks();
+    nlohmann::json listTasks(const std::string& ownerId, const std::string& cursor = "");
 
-    bool updateTask(
-        const std::string& taskId,
+    std::optional<nlohmann::json> updateTask(
+        const std::string& taskId, const std::string& ownerId,
         const nlohmann::json& updates
     );
 
-    bool deleteTask(const std::string& taskId);
+    std::optional<nlohmann::json> deleteTask(const std::string& taskId, const std::string& ownerId);
 
-    bool completeTask(const std::string& taskId);
+    bool completeTask(const std::string& taskId, const std::string& ownerId);
 
 private:
     std::string tableName_;

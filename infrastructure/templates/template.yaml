@@ -33,6 +33,11 @@ Parameters:
       - 60
       - 90
 
+  TaskFlowIdentityPoolId:
+    Type: String
+    Default: ''
+    Description: Existing Cognito identity pool ID; empty disables task operations.
+
   AlarmEmail:
     Type: String
     Default: ''
@@ -86,10 +91,22 @@ Resources:
       AttributeDefinitions:
         - AttributeName: taskId
           AttributeType: S
+        - AttributeName: ownerId
+          AttributeType: S
 
       KeySchema:
         - AttributeName: taskId
           KeyType: HASH
+
+      GlobalSecondaryIndexes:
+        - IndexName: OwnerTasksIndex
+          KeySchema:
+            - AttributeName: ownerId
+              KeyType: HASH
+            - AttributeName: taskId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
 
       SSESpecification:
         SSEEnabled: true
@@ -240,11 +257,15 @@ Resources:
                 Action:
                   - dynamodb:PutItem
                   - dynamodb:GetItem
-                  - dynamodb:Scan
                   - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
 
                 Resource: !GetAtt TasksTable.Arn
+
+              - Sid: QueryOwnedTasks
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub '${TasksTable.Arn}/index/OwnerTasksIndex'
 
               - Sid: PublishTaskEvents
                 Effect: Allow
@@ -365,6 +386,7 @@ Resources:
       Environment:
         Variables:
           TASKS_TABLE: !Ref TasksTable
+          TASKFLOW_IDENTITY_POOL_ID: !Ref TaskFlowIdentityPoolId
           EVENT_BUS_NAME: !Ref TaskEventBus
 
       Events:

@@ -157,3 +157,11 @@ add_test(
     NAME AuditRecordValidation
     COMMAND test_audit_record
 )
+
+# Offline, fail-closed authentication context validation
+add_executable(test_task_identity tests/test_task_identity.cpp)
+target_include_directories(test_task_identity PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/task-api/include
+    /opt/aws/include
+)
+add_test(NAME TaskIdentityValidation COMMAND test_task_identity)

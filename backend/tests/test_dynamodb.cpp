@@ -2,6 +2,8 @@
 #include <nlohmann/json.hpp>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
+#include <chrono>
 
 #include "dynamodb_service.hpp"
 #include "utils.hpp"
@@ -32,9 +34,12 @@ int main() {
 
             std::string taskId = utils::generateUUID();
             std::string timestamp = utils::currentTimestamp();
+            const std::string owner = "integration-" + utils::generateUUID();
+            const std::string stranger = "integration-" + utils::generateUUID();
 
             json task = {
                 {"taskId", taskId},
+                {"ownerId", owner},
                 {"title", "DynamoDB Integration Test"},
                 {"description", "Testing C++ AWS SDK"},
                 {"priority", "HIGH"},
@@ -56,7 +61,7 @@ int main() {
                     "Prevent duplicate task"
                 );
 
-                auto retrieved = db.getTask(taskId);
+                auto retrieved = db.getTask(taskId, owner);
 
                 require(
                     retrieved.has_value(),
@@ -66,14 +71,14 @@ int main() {
                 std::cout << retrieved->dump(4) << '\n';
 
                 require(
-                    db.updateTask(taskId, {
+                    db.updateTask(taskId, owner, {
                         {"title", "Updated integration test"},
                         {"priority", "MEDIUM"}
-                    }),
+                    }).has_value(),
                     "Update task"
                 );
 
-                auto updated = db.getTask(taskId);
+                auto updated = db.getTask(taskId, owner);
 
                 require(
                     updated.has_value() &&
@@ -82,11 +87,11 @@ int main() {
                 );
 
                 require(
-                    db.completeTask(taskId),
+                    db.completeTask(taskId, owner),
                     "Complete task"
                 );
 
-                auto completed = db.getTask(taskId);
+                auto completed = db.getTask(taskId, owner);
 
                 require(
                     completed.has_value() &&
@@ -94,30 +99,33 @@ int main() {
                     "Verify completed status"
                 );
 
-                auto tasks = db.listTasks();
+                require(!db.getTask(taskId, stranger), "Cross-owner read denied");
+                require(!db.updateTask(taskId, stranger, {{"title", "Forbidden"}}), "Cross-owner update denied");
+                require(!db.deleteTask(taskId, stranger), "Cross-owner delete denied");
+                require(db.listTasks(stranger)["tasks"].empty(), "Cross-owner list empty");
                 bool found = false;
-
-                for (const auto& item : tasks) {
-                    if (item.value("taskId", "") == taskId) {
-                        found = true;
-                        break;
-                    }
+                // GSI visibility is eventually consistent.
+                for (int retry = 0; retry < 20 && !found; ++retry) {
+                    const auto page = db.listTasks(owner);
+                    for (const auto& item : page["tasks"])
+                        if (item.value("taskId", "") == taskId) found = true;
+                    if (!found) std::this_thread::sleep_for(std::chrono::milliseconds(500));
                 }
 
                 require(found, "List tasks");
 
                 require(
-                    db.deleteTask(taskId),
+                    db.deleteTask(taskId, owner).has_value(),
                     "Delete task"
                 );
 
                 require(
-                    !db.getTask(taskId).has_value(),
+                    !db.getTask(taskId, owner).has_value(),
                     "Verify task deletion"
                 );
 
                 require(
-                    !db.updateTask(taskId, {
+                    !db.updateTask(taskId, owner, {
                         {"title", "Missing task"}
                     }),
                     "Prevent update of missing task"
@@ -128,7 +136,7 @@ int main() {
 
             } catch (...) {
                 try {
-                    db.deleteTask(taskId);
+                    db.deleteTask(taskId, owner);
                 } catch (...) {
                     std::cerr
                         << "Cleanup failed for task: "

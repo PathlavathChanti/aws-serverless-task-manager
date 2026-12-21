@@ -5,7 +5,8 @@
 #include <aws/core/client/ClientConfiguration.h>
 #include <aws/dynamodb/model/PutItemRequest.h>
 #include <aws/dynamodb/model/GetItemRequest.h>
-#include <aws/dynamodb/model/ScanRequest.h>
+#include <aws/dynamodb/model/QueryRequest.h>
+#include "task_identity.hpp"
 #include <aws/dynamodb/model/UpdateItemRequest.h>
 #include <aws/dynamodb/model/DeleteItemRequest.h>
 
@@ -64,6 +65,7 @@ DynamoDBService::DynamoDBService(
 
 // CREATE TASK
 bool DynamoDBService::createTask(const json& task) {
+    if (task_identity::field(task, "ownerId").empty()) throw std::invalid_argument("Task owner required");
     PutItemRequest request;
     request.SetTableName(tableName_.c_str());
 
@@ -101,7 +103,7 @@ bool DynamoDBService::createTask(const json& task) {
 
 // GET TASK
 std::optional<json> DynamoDBService::getTask(
-    const std::string& taskId
+    const std::string& taskId, const std::string& ownerId
 ) {
     GetItemRequest request;
     request.SetTableName(tableName_.c_str());
@@ -120,41 +122,45 @@ std::optional<json> DynamoDBService::getTask(
         return std::nullopt;
     }
 
-    return itemToJson(item);
+    auto task = itemToJson(item);
+    if (!task_identity::owns(task, ownerId)) return std::nullopt;
+    return task;
 }
 
-// LIST TASKS WITH PAGINATION
-json DynamoDBService::listTasks() {
-    ScanRequest request;
+// LIST TASKS: query only one owner's partition, with a bounded page.
+json DynamoDBService::listTasks(const std::string& ownerId, const std::string& cursor) {
+    if (ownerId.empty()) throw std::invalid_argument("Task owner required");
+    QueryRequest request;
     request.SetTableName(tableName_.c_str());
-
+    request.SetIndexName("OwnerTasksIndex");
+    request.SetKeyConditionExpression("#owner = :owner");
+    request.AddExpressionAttributeNames("#owner", "ownerId");
+    request.AddExpressionAttributeValues(":owner", stringValue(ownerId));
+    request.SetLimit(50);
+    if (!cursor.empty()) {
+        if (cursor.size() > 128 || cursor.find_first_not_of("0123456789abcdefABCDEF-") != std::string::npos)
+            throw std::invalid_argument("Invalid task cursor");
+        request.AddExclusiveStartKey("ownerId", stringValue(ownerId));
+        request.AddExclusiveStartKey("taskId", stringValue(cursor));
+    }
+    auto outcome = client_.Query(request);
+    if (!outcome.IsSuccess()) throwDatabaseError(outcome.GetError());
+    const auto& result = outcome.GetResult();
     json tasks = json::array();
-
-    do {
-        auto outcome = client_.Scan(request);
-
-        if (!outcome.IsSuccess()) {
-            throwDatabaseError(outcome.GetError());
-        }
-
-        const auto& result = outcome.GetResult();
-
-        for (const auto& item : result.GetItems()) {
-            tasks.push_back(itemToJson(item));
-        }
-
-        request.SetExclusiveStartKey(
-            result.GetLastEvaluatedKey()
-        );
-
-    } while (!request.GetExclusiveStartKey().empty());
-
-    return tasks;
+    for (const auto& item : result.GetItems()) {
+        const auto task = itemToJson(item);
+        if (task_identity::owns(task, ownerId)) tasks.push_back(task);
+    }
+    json page = {{"tasks", tasks}, {"count", tasks.size()}, {"nextCursor", nullptr}};
+    const auto& key = result.GetLastEvaluatedKey();
+    const auto it = key.find("taskId");
+    if (it != key.end()) page["nextCursor"] = std::string(it->second.GetS().c_str());
+    return page;
 }
 
 // UPDATE TASK
-bool DynamoDBService::updateTask(
-    const std::string& taskId,
+std::optional<json> DynamoDBService::updateTask(
+    const std::string& taskId, const std::string& ownerId,
     const json& updates
 ) {
     if (!updates.is_object()) {
@@ -226,58 +232,62 @@ bool DynamoDBService::updateTask(
 
     request.SetUpdateExpression(expression.c_str());
 
-    request.SetConditionExpression(
-        "attribute_exists(taskId)"
-    );
+    if (ownerId.empty()) return std::nullopt;
+    request.AddExpressionAttributeNames("#owner", "ownerId");
+    request.AddExpressionAttributeValues(":owner", stringValue(ownerId));
+    request.SetConditionExpression("attribute_exists(taskId) AND #owner = :owner");
 
+    request.SetReturnValues(ReturnValue::ALL_NEW);
     auto outcome = client_.UpdateItem(request);
 
     if (!outcome.IsSuccess()) {
         if (outcome.GetError().GetExceptionName()
             == "ConditionalCheckFailedException") {
-            return false;
+            return std::nullopt;
         }
 
         throwDatabaseError(outcome.GetError());
     }
 
     logger::info("Task updated successfully");
-    return true;
+    return itemToJson(outcome.GetResult().GetAttributes());
 }
 
 // DELETE TASK
-bool DynamoDBService::deleteTask(
-    const std::string& taskId
+std::optional<json> DynamoDBService::deleteTask(
+    const std::string& taskId, const std::string& ownerId
 ) {
     DeleteItemRequest request;
     request.SetTableName(tableName_.c_str());
     request.AddKey("taskId", stringValue(taskId));
 
-    request.SetConditionExpression(
-        "attribute_exists(taskId)"
-    );
+    if (ownerId.empty()) return std::nullopt;
+    request.AddExpressionAttributeNames("#owner", "ownerId");
+    request.AddExpressionAttributeValues(":owner", stringValue(ownerId));
+    request.SetConditionExpression("attribute_exists(taskId) AND #owner = :owner");
 
+    request.SetReturnValues(ReturnValue::ALL_OLD);
     auto outcome = client_.DeleteItem(request);
 
     if (!outcome.IsSuccess()) {
         if (outcome.GetError().GetExceptionName()
             == "ConditionalCheckFailedException") {
-            return false;
+            return std::nullopt;
         }
 
         throwDatabaseError(outcome.GetError());
     }
 
     logger::info("Task deleted successfully");
-    return true;
+    return itemToJson(outcome.GetResult().GetAttributes());
 }
 
 // COMPLETE TASK
 bool DynamoDBService::completeTask(
-    const std::string& taskId
+    const std::string& taskId, const std::string& ownerId
 ) {
     return updateTask(
-        taskId,
+        taskId, ownerId,
         json{{"status", "COMPLETED"}}
-    );
+    ).has_value();
 }

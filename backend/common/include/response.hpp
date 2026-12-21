@@ -12,6 +12,7 @@ inline nlohmann::json make(
         {"statusCode", statusCode},
         {"headers", {
             {"Content-Type", "application/json"},
+            {"Cache-Control", "no-store"},
             {"Access-Control-Allow-Origin", "https://aws-serverless-task-manager.vercel.app"},
             {"Access-Control-Allow-Headers", "Content-Type,Authorization,X-Amz-Date,X-Amz-Security-Token,X-Amz-Content-Sha256,X-Api-Key"},
             {"Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS"}

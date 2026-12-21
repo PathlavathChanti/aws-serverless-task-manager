@@ -10,6 +10,7 @@
 #include "dynamodb_service.hpp"
 #include "event_service.hpp"
 #include "task_service.hpp"
+#include "task_identity.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -95,11 +96,16 @@ invocation_response handler(
                     {"success", true},
                     {"status", "healthy"},
                     {"service", "TaskAPIFunction"},
-                    {"version", "1.0.0"},
+                    {"version", "2.0.0"},
                     {"timestamp",
                         utils::currentTimestamp()}
                 })
             );
+        }
+
+        const auto owner = task_identity::owner(event, config::get("TASKFLOW_IDENTITY_POOL_ID"));
+        if (!owner.has_value()) {
+            return makeLambdaResponse(response::error(403, "Authenticated TaskFlow identity required"));
         }
 
         if (resource == "/tasks") {
@@ -107,14 +113,15 @@ invocation_response handler(
             if (method == "POST") {
                 return makeLambdaResponse(
                     service.createTask(
-                        parseBody(event)
+                        parseBody(event), *owner
                     )
                 );
             }
 
             if (method == "GET") {
                 return makeLambdaResponse(
-                    service.listTasks()
+                    service.listTasks(*owner, event.contains("queryStringParameters")
+                        ? task_identity::field(event["queryStringParameters"], "cursor") : "")
                 );
             }
 
@@ -140,7 +147,7 @@ invocation_response handler(
 
             if (method == "GET") {
                 return makeLambdaResponse(
-                    service.getTask(taskId)
+                    service.getTask(taskId, *owner)
                 );
             }
 
@@ -148,14 +155,14 @@ invocation_response handler(
                 return makeLambdaResponse(
                     service.updateTask(
                         taskId,
-                        parseBody(event)
+                        parseBody(event), *owner
                     )
                 );
             }
 
             if (method == "DELETE") {
                 return makeLambdaResponse(
-                    service.deleteTask(taskId)
+                    service.deleteTask(taskId, *owner)
                 );
             }
 

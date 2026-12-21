@@ -1,0 +1,20 @@
+.auth-shell{background:radial-gradient(ellipse at 15% 25%,#152b54 0%,transparent 48%),#0b1120}
+.auth-layout{min-height:100vh;max-width:1100px;display:grid;grid-template-columns:1fr minmax(0,440px);gap:clamp(32px,7vw,108px);align-content:center;align-items:center;padding:56px 28px}
+.auth-intro .brand{gap:12px;margin-bottom:48px}
+.auth-intro h1{font-size:clamp(56px,8vw,98px);line-height:.97;letter-spacing:-.065em;margin:0 0 24px}
+.auth-intro p{font-size:19px;line-height:1.6;max-width:32ch}
+.auth-trust{display:flex;gap:10px;align-items:center;color:#93c5fd;margin-top:32px}
+.auth-card{padding:32px;box-shadow:0 30px 70px #03071266;display:grid;gap:12px}
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:5px;border-radius:12px;background:#0b1120;margin-bottom:16px}
+.auth-tabs button{border:0;border-radius:8px;background:transparent;color:var(--muted);padding:11px;font-weight:650}
+.auth-tabs button.selected{background:#25334a;color:#fff}
+.auth-icon{color:#93c5fd;background:#2563eb20;border:1px solid #2563eb45;width:48px;height:48px;display:grid;place-items:center;border-radius:13px}
+.auth-card h2{font-size:29px;letter-spacing:-.035em}
+.auth-card p{line-height:1.55;margin:0 0 8px}
+.auth-submit{width:100%;margin-top:10px;justify-content:space-between;padding:14px 16px}
+.auth-link{background:none;border:0;padding:8px;color:#93c5fd;font-size:14px;text-align:center}
+.auth-error,.auth-notice{font-size:13px;padding:11px 12px;border-radius:9px}
+.auth-card .auth-error{background:#7f1d1d44;color:#fecaca}
+.auth-card .auth-notice{background:#1e3a5f;color:#bfdbfe}
+.auth-footer{border-top:1px solid var(--line);padding-top:20px;margin-top:12px;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;justify-content:center}
+@media(max-width:760px){.auth-layout{grid-template-columns:1fr;max-width:500px;gap:32px;padding:32px 20px}.auth-intro .brand{margin-bottom:20px}.auth-intro h1{font-size:48px}.auth-intro h1 br{display:none}.auth-intro p{font-size:16px}.auth-trust{display:none}.auth-card{padding:24px}}
