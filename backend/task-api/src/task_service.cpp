@@ -42,7 +42,7 @@ void TaskService::validateStatus(
 }
 
 // CREATE TASK
-json TaskService::createTask(const json& input) {
+json TaskService::createTask(const json& input, const std::string& ownerId) {
 
     if (!input.is_object() ||
         !input.contains("title") ||
@@ -98,6 +98,7 @@ json TaskService::createTask(const json& input) {
 
     json task = {
         {"taskId", utils::generateUUID()},
+        {"ownerId", ownerId},
         {"title", title},
         {"description", description},
         {"priority", priority},
@@ -125,9 +126,9 @@ json TaskService::createTask(const json& input) {
 
 // GET TASK
 json TaskService::getTask(
-    const std::string& taskId
+    const std::string& taskId, const std::string& ownerId
 ) {
-    auto task = database_.getTask(taskId);
+    auto task = database_.getTask(taskId, ownerId);
 
     if (!task.has_value()) {
         return response::error(
@@ -142,21 +143,16 @@ json TaskService::getTask(
 }
 
 // LIST TASKS
-json TaskService::listTasks() {
-
-    auto tasks = database_.listTasks();
-
-    return response::make(200, {
-        {"success", true},
-        {"count", tasks.size()},
-        {"tasks", tasks}
-    });
+json TaskService::listTasks(const std::string& ownerId, const std::string& cursor) {
+    auto page = database_.listTasks(ownerId, cursor);
+    page["success"] = true;
+    return response::make(200, page);
 }
 
 // UPDATE TASK
 json TaskService::updateTask(
     const std::string& taskId,
-    const json& input
+    const json& input, const std::string& ownerId
 ) {
     if (!input.is_object() || input.empty()) {
         throw std::invalid_argument(
@@ -212,7 +208,7 @@ json TaskService::updateTask(
         );
     }
 
-    auto previous = database_.getTask(taskId);
+    auto previous = database_.getTask(taskId, ownerId);
 
     if (!previous.has_value()) {
         return response::error(
@@ -220,17 +216,10 @@ json TaskService::updateTask(
         );
     }
 
-    if (!database_.updateTask(taskId, input)) {
-        return response::error(
-            404, "Task not found"
-        );
-    }
-
-    auto updated = database_.getTask(taskId);
-
+    auto updated = database_.updateTask(taskId, ownerId, input);
     if (!updated.has_value()) {
         return response::error(
-            409, "Task changed concurrently"
+            404, "Task not found"
         );
     }
 
@@ -258,20 +247,11 @@ json TaskService::updateTask(
 
 // DELETE TASK
 json TaskService::deleteTask(
-    const std::string& taskId
+    const std::string& taskId, const std::string& ownerId
 ) {
-    auto task = database_.getTask(taskId);
-
+    auto task = database_.deleteTask(taskId, ownerId);
     if (!task.has_value()) {
-        return response::error(
-            404, "Task not found"
-        );
-    }
-
-    if (!database_.deleteTask(taskId)) {
-        return response::error(
-            404, "Task not found"
-        );
+        return response::error(404, "Task not found");
     }
 
     bool eventPublished =

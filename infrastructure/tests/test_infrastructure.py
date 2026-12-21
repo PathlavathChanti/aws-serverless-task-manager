@@ -92,11 +92,16 @@ def test_dynamodb_configuration(resources):
     ]
 
     assert properties["AttributeDefinitions"] == [
-        {
-            "AttributeName": "taskId",
-            "AttributeType": "S"
-        }
+        {"AttributeName": "taskId", "AttributeType": "S"},
+        {"AttributeName": "ownerId", "AttributeType": "S"},
     ]
+    index = properties["GlobalSecondaryIndexes"][0]
+    assert index["IndexName"] == "OwnerTasksIndex"
+    assert index["KeySchema"] == [
+        {"AttributeName": "ownerId", "KeyType": "HASH"},
+        {"AttributeName": "taskId", "KeyType": "RANGE"},
+    ]
+    assert index["Projection"]["ProjectionType"] == "ALL"
 
 
 def test_dynamodb_retention(resources):

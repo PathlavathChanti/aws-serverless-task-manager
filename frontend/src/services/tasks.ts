@@ -17,9 +17,11 @@ export type Draft = Pick<Task,
   'title' | 'description' | 'priority' | 'status'>
 
 export const tasks = {
-  async list(): Promise<Task[]> {
-    const result = await apiRequest('GET', '/tasks')
-    return result.tasks
+  async list(cursor?: string, signal?: AbortSignal): Promise<{ tasks: Task[]; nextCursor: string | null }> {
+    const suffix = cursor ? '?cursor=' + encodeURIComponent(cursor) : ''
+    const result = await apiRequest('GET', '/tasks' + suffix, undefined, signal)
+    if (!Array.isArray(result?.tasks)) throw new Error('Invalid task response')
+    return { tasks: result.tasks, nextCursor: typeof result.nextCursor === 'string' ? result.nextCursor : null }
   },
 
   async save(draft: Draft, existing?: Task): Promise<Task> {
